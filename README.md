@@ -13,10 +13,8 @@ Grab `PicPak-Studio.zip` from the [latest release](../../releases/latest), unzip
 **PicPak Studio.app** to `/Applications`. It is a universal binary, so it runs natively on both
 Apple silicon and Intel Macs.
 
-The app is ad-hoc signed rather than notarised, so the first launch needs one extra step: **right-click
-the app and choose Open**, then confirm. Double-clicking it the normal way will just say it "cannot be
-opened", which is Gatekeeper's standard message for anything without a paid developer certificate — not
-a sign anything is wrong. macOS remembers the choice after the first time.
+The app is signed with a Developer ID and notarised by Apple, so it opens with a double-click. The first
+time, macOS asks you to confirm that it was downloaded from the Internet — click **Open**.
 
 ## Updates
 
@@ -27,8 +25,7 @@ network request is made unless you ask.
 
 Deliberately not Sparkle. Auto-installing would mean an EdDSA signing key to keep safe forever (lose
 it and existing installs can never update again) and an `appcast.xml` to regenerate and sign on every
-release — a lot of standing obligation for a tool this size, and the Gatekeeper prompt would remain
-regardless without a paid Developer ID.
+release — a lot of standing obligation for a tool this size.
 
 ## Requirements
 
@@ -154,8 +151,8 @@ There's a *Test Connection* button there, and the Push sheet links back to it.
 
 Both are stored in plain text in `~/Library/Preferences/com.picpak.studio.plist`, and the Settings
 window says so next to the field. The token was in the Keychain originally, which sounds better but
-behaved worse: the app is ad-hoc signed, so its signature changes on every build, the item's access
-control stops matching, and macOS asks for your login password again — twice per push. There is now
+behaved worse: while the app was ad-hoc signed its signature changed on every build, the item's access
+control stopped matching, and macOS asked for your login password again — twice per push. There is now
 no Keychain call anywhere in the app, which is the only way to be sure it can never prompt. This is
 a token for a server on your own LAN; the trade is deliberate.
 
