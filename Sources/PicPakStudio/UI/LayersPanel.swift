@@ -9,7 +9,6 @@ struct LeftSidebar: View {
             Divider()
             LayersPanel()
         }
-        .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 320)
     }
 }
 

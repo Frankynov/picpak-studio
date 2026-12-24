@@ -15,6 +15,8 @@ struct ContentView: View {
             LeftSidebar()
                 .toolbar(removing: .sidebarToggle)
                 .modifier(TrailingSidebarButton(button: sidebarButton, shown: columns != .detailOnly))
+                // Outermost: applied any deeper, the split view never sees the limits.
+                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 320)
         } detail: {
             // The inspector sits under the toolbar, as in Pages or Keynote. As an `.inspector`
             // column it ran up into the toolbar, and toolbar items straddled its edge.
@@ -100,6 +102,7 @@ struct ContentView: View {
             Menu {
                 Button("Zoom In") { store.zoom = min(CanvasZoom.range.upperBound, store.zoom + 0.5) }
                 Button("Zoom Out") { store.zoom = max(CanvasZoom.range.lowerBound, store.zoom - 0.5) }
+                Button("Zoom to Fit") { store.zoomToFit() }
                 Divider()
                 ForEach([1.0, 1.5, 2.0, 3.0, 4.0], id: \.self) { level in
                     Button("\(Int(level * 100))%") { store.zoom = level }
@@ -178,12 +181,7 @@ struct ContentView: View {
         _ = provider.loadObject(ofClass: URL.self) { url, _ in
             guard let url else { return }
             Task { @MainActor in
-                let ext = url.pathExtension.lowercased()
-                if ext == "picpak" || ext == "png", ext == "picpak" || PNGChunks.extractProject(from: (try? Data(contentsOf: url)) ?? Data()) != nil {
-                    FileActions.open(url: url, into: store)
-                } else if let asset = AssetImporter.asset(from: url) {
-                    FileActions.place(asset, into: store)
-                }
+                FileActions.receiveDrop(url, into: store)
             }
         }
         return true
@@ -203,6 +201,7 @@ struct WindowConfigurator: NSViewRepresentable {
         let probe = NSView(frame: .zero)
         DispatchQueue.main.async {
             probe.window?.identifier = Self.editorWindowID
+            if let window = probe.window { CloseGuard.install(on: window) }
             guard let toolbar = probe.window?.toolbar else { return }
             if let stored = UserDefaults.standard.object(forKey: Self.displayModeKey) as? UInt,
                let mode = NSToolbar.DisplayMode(rawValue: stored) {
@@ -213,6 +212,45 @@ struct WindowConfigurator: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Asks about unsaved work while the window can still stay open.
+///
+/// Only quitting used to ask, and closing the last window quits: by then the window was gone,
+/// so Cancel had nothing to go back to and the question came straight back. Everything else
+/// is passed on to SwiftUI's own window delegate.
+@MainActor
+final class CloseGuard: NSObject, NSWindowDelegate {
+    private static let guards = NSMapTable<NSWindow, CloseGuard>.weakToStrongObjects()
+    nonisolated(unsafe) private weak var original: NSWindowDelegate?
+
+    static func install(on window: NSWindow) {
+        guard !(window.delegate is CloseGuard) else { return }
+        let closeGuard = CloseGuard()
+        closeGuard.original = window.delegate
+        guards.setObject(closeGuard, forKey: window)
+        window.delegate = closeGuard
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard original?.windowShouldClose?(sender) ?? true else { return false }
+        let others = NSApp.windows.contains {
+            $0 !== sender && $0.identifier == WindowConfigurator.editorWindowID && $0.isVisible
+        }
+        guard !others else { return true }
+        guard FileActions.confirmDiscard(Store.shared) else { return false }
+        // Answered: the quit that follows must not ask again.
+        Store.shared.isDirty = false
+        return true
+    }
+
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || (original?.responds(to: selector) ?? false)
+    }
+
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
 }
 
 // MARK: - Status bar

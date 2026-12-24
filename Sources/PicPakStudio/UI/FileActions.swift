@@ -108,6 +108,22 @@ enum FileActions {
         }
     }
 
+    // MARK: - Drop
+
+    /// A file dropped on the window: a project replaces the document, so it asks about
+    /// unsaved work first; anything else is placed on the poster.
+    static func receiveDrop(_ url: URL, into store: Store,
+                            confirm: @MainActor (Store) -> Bool = { confirmDiscard($0) }) {
+        let ext = url.pathExtension.lowercased()
+        let isProject = ext == "picpak"
+            || (ext == "png" && (try? Data(contentsOf: url)).flatMap(PNGChunks.extractProject) != nil)
+        if isProject {
+            if confirm(store) { open(url: url, into: store) }
+        } else if let asset = AssetImporter.asset(from: url) {
+            place(asset, into: store)
+        }
+    }
+
     // MARK: - Save
 
     @discardableResult

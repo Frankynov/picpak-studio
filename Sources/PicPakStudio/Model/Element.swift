@@ -250,6 +250,9 @@ struct Element: Identifiable, Codable, Equatable, Sendable {
             try c.encode(uppercase, forKey: .uppercase)
         case .symbol:
             try c.encode(symbolName, forKey: .symbolName)
+            try c.encode(fontWeight, forKey: .fontWeight)
+            try c.encode(flipH, forKey: .flipH)
+            try c.encode(flipV, forKey: .flipV)
         case .svg, .image:
             try c.encodeIfPresent(assetID, forKey: .assetID)
             try c.encode(tint, forKey: .tint)

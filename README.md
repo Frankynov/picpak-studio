@@ -174,7 +174,7 @@ fit-and-quantise step is a no-op — what you see in the editor is what lands on
 | ⌘[ · ⌘] | Send backward · bring forward |
 | ⇧⌘[ · ⇧⌘] | Send to back · bring to front |
 | ⇧⌘R · ⌘' · ⌘Y | Rulers · grid · panel preview |
-| ⌘+ · ⌘- · ⌘0 | Zoom in · out · actual size |
+| ⌘+ · ⌘- · ⌘0 · ⌘9 | Zoom in · out · actual size · to fit |
 | Arrows · ⇧Arrows | Nudge 1px · 10px |
 | Pinch · wheel · ⌘-scroll | Zoom the artboard, anchored under the pointer |
 | Return | Edit the selected text layer |

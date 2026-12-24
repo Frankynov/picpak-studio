@@ -17,7 +17,7 @@ APP="build/PicPak Studio.app"
 
 # The single source of truth for the app's version. Bump it here when releasing,
 # and tag the release to match (v$APP_VERSION).
-APP_VERSION="1.4"
+APP_VERSION="1.5"
 
 DEPLOYMENT=14.0
 

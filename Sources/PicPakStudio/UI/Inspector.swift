@@ -32,11 +32,36 @@ struct Inspector: View {
 
     private func bind<T: Equatable>(_ keyPath: WritableKeyPath<Element, T>,
                                     _ token: String, _ fallback: T) -> Binding<T> {
-        Binding(
+        let ids = store.selection
+        return Binding(
             get: { store.primarySelection?[keyPath: keyPath] ?? fallback },
             set: { newValue in
+                // These controls write as they are used. Anything arriving once another
+                // layer is selected is a text field closing with that layer's value.
+                guard store.selection == ids else { return }
+                store.edit(ids, token) { $0[keyPath: keyPath] = newValue }
+            }
+        )
+    }
+
+    /// For number fields, which commit late: always to the layers they were showing.
+    private func bindNumber(_ keyPath: WritableKeyPath<Element, Double>, _ token: String, _ fallback: Double) -> Binding<Double> {
+        let ids = store.selection
+        return Binding(
+            get: { store.primarySelection?[keyPath: keyPath] ?? fallback },
+            set: { newValue in store.edit(ids, token) { $0[keyPath: keyPath] = newValue } }
+        )
+    }
+
+    /// The canvas's own size, for the document on screen now.
+    private func canvasSide(_ keyPath: WritableKeyPath<CanvasSpec, Double>, _ token: String) -> Binding<Double> {
+        let document = store.documentID
+        return Binding(
+            get: { store.doc.canvas[keyPath: keyPath] },
+            set: { newValue in
+                guard store.documentID == document else { return }
                 store.beginCoalesced(token)
-                store.updateSelected { $0[keyPath: keyPath] = newValue }
+                store.doc.canvas[keyPath: keyPath] = newValue
             }
         )
     }
@@ -51,14 +76,10 @@ struct Inspector: View {
         Group {
             InspectorSection(title: "Panel") {
                 HStack(spacing: 6) {
-                    NumberField(label: "W", value: Binding(
-                        get: { store.doc.canvas.w },
-                        set: { store.beginCoalesced("canvasW"); store.doc.canvas.w = $0 }),
-                                range: 16...2000, onBegin: {})
-                    NumberField(label: "H", value: Binding(
-                        get: { store.doc.canvas.h },
-                        set: { store.beginCoalesced("canvasH"); store.doc.canvas.h = $0 }),
-                                range: 16...2000, onBegin: {})
+                    NumberField(label: "W", value: canvasSide(\.w, "canvasW"),
+                                target: store.documentID, range: 16...2000)
+                    NumberField(label: "H", value: canvasSide(\.h, "canvasH"),
+                                target: store.documentID, range: 16...2000)
                 }
                 HStack(spacing: 6) {
                     Button("400 × 300") { store.begin(); store.doc.canvas.w = 400; store.doc.canvas.h = 300 }
@@ -144,15 +165,15 @@ struct Inspector: View {
     private var geometry: some View {
         InspectorSection(title: "Geometry") {
             HStack(spacing: 6) {
-                NumberField(label: "X", value: bind(\.x, "x", 0))
-                NumberField(label: "Y", value: bind(\.y, "y", 0))
+                NumberField(label: "X", value: bindNumber(\.x, "x", 0), target: store.selection)
+                NumberField(label: "Y", value: bindNumber(\.y, "y", 0), target: store.selection)
             }
             HStack(spacing: 6) {
-                NumberField(label: "W", value: bind(\.w, "w", 0), range: 0...4000)
-                NumberField(label: "H", value: bind(\.h, "h", 0), range: 0...4000)
+                NumberField(label: "W", value: bindNumber(\.w, "w", 0), target: store.selection, range: 0...4000)
+                NumberField(label: "H", value: bindNumber(\.h, "h", 0), target: store.selection, range: 0...4000)
             }
             HStack(spacing: 6) {
-                NumberField(label: "∠", value: bind(\.rotation, "rot", 0), range: -360...360, step: 5)
+                NumberField(label: "∠", value: bindNumber(\.rotation, "rot", 0), target: store.selection, range: -360...360, step: 5)
                 Button { store.begin(); store.updateSelected { $0.rotation = 0 } } label: {
                     Image(systemName: "arrow.counterclockwise")
                 }
@@ -273,7 +294,7 @@ struct Inspector: View {
             .controlSize(.small)
 
             HStack(spacing: 6) {
-                NumberField(label: "◆", value: bind(\.fontSize, "fs", 24), range: 4...400, step: 2)
+                NumberField(label: "◆", value: bindNumber(\.fontSize, "fs", 24), target: store.selection, range: 4...400, step: 2)
                 Toggle("Fit", isOn: bind(\.autoFit, "fit", false))
                     .toggleStyle(.checkbox).controlSize(.small)
                     .help("Shrink the type until it fits the box")

@@ -136,22 +136,27 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { store?.undo() }
+            // With no store the Settings window is in front, and its fields have their own undo.
+            Button("Undo") { EditCommands.undoRedo("undo", store: store) { $0.undo() } }
                 .keyboardShortcut("z")
-                .disabled(!(store?.canUndo ?? false))
-            Button("Redo") { store?.redo() }
+                .disabled(!(store?.canUndo ?? true))
+            Button("Redo") { EditCommands.undoRedo("redo", store: store) { $0.redo() } }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(!(store?.canRedo ?? false))
+                .disabled(!(store?.canRedo ?? true))
         }
 
         CommandGroup(replacing: .pasteboard) {
-            Button("Cut") { store?.cutSelected() }.keyboardShortcut("x")
-            Button("Copy") { store?.copySelected() }.keyboardShortcut("c")
-            Button("Paste") { store?.paste() }.keyboardShortcut("v")
+            Button("Cut") { EditCommands.perform(#selector(NSText.cut(_:))) { store?.cutSelected() } }
+                .keyboardShortcut("x")
+            Button("Copy") { EditCommands.perform(#selector(NSText.copy(_:))) { store?.copySelected() } }
+                .keyboardShortcut("c")
+            Button("Paste") { EditCommands.perform(#selector(NSText.paste(_:))) { store?.paste() } }
+                .keyboardShortcut("v")
             Button("Duplicate") { store?.duplicateSelected() }.keyboardShortcut("d")
             Button("Delete") { store?.deleteSelected() }
             Divider()
-            Button("Select All") { store?.selectAll() }.keyboardShortcut("a")
+            Button("Select All") { EditCommands.perform(#selector(NSText.selectAll(_:))) { store?.selectAll() } }
+                .keyboardShortcut("a")
             Button("Deselect") { store?.selection.removeAll() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
         }
@@ -183,6 +188,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("-")
             Button("Actual Size") { store?.zoom = 1 }
                 .keyboardShortcut("0")
+            Button("Zoom to Fit") { store?.zoomToFit() }
+                .keyboardShortcut("9")
             Divider()
             Toggle("Rulers", isOn: binding(\.showRulers))
                 .keyboardShortcut("r", modifiers: [.command, .shift])

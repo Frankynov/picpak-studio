@@ -56,15 +56,23 @@ struct PaintPicker: View {
 }
 
 /// Compact numeric field that commits on return or focus loss.
+///
+/// `target` identifies what the number belongs to. Clicking another layer selects it before
+/// this field loses focus, so what was typed is committed through the binding held since
+/// editing began — never to whatever is selected by then.
 struct NumberField: View {
     let label: String
     @Binding var value: Double
+    var target: AnyHashable
     var range: ClosedRange<Double> = -10_000...10_000
     var step: Double = 1
     var suffix: String = ""
     var onBegin: () -> Void = {}
 
     @ViewState private var text: String = ""
+    /// The text as last filled in from the value; anything else is an edit to commit.
+    @ViewState private var shown: String = ""
+    @ViewState private var editing: Binding<Double>?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -79,7 +87,9 @@ struct NumberField: View {
                 .multilineTextAlignment(.trailing)
                 .focused($focused)
                 .onSubmit(commit)
-                .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }
+                .onChange(of: focused) { _, isFocused in
+                    if isFocused { editing = $value } else { commit(); editing = nil }
+                }
             Stepper("") {
                 onBegin(); value = clamp(value + step); sync()
             } onDecrement: {
@@ -88,20 +98,30 @@ struct NumberField: View {
             .labelsHidden()
         }
         .onAppear(perform: sync)
-        .onChange(of: value) { _, _ in if !focused { sync() } }
+        .onChange(of: value) { _, _ in if !focused || text == shown { sync() } }
+        .onChange(of: target) { _, _ in
+            commit()
+            editing = focused ? $value : nil
+            sync()
+        }
+        .onDisappear(perform: commit)
     }
 
     private func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
 
-    private func sync() {
-        text = value == value.rounded() ? String(Int(value.rounded())) : String(format: "%.1f", value)
+    private func sync() { show(value) }
+
+    private func show(_ v: Double) {
+        shown = v == v.rounded() ? String(Int(v.rounded())) : String(format: "%.1f", v)
+        text = shown
     }
 
     private func commit() {
-        guard let parsed = Double(text.replacingOccurrences(of: ",", with: ".")) else { sync(); return }
+        guard text != shown else { return }
+        guard let parsed = Double(text.replacingOccurrences(of: ",", with: ".")), parsed.isFinite else { sync(); return }
         onBegin()
-        value = clamp(parsed)
-        sync()
+        (editing ?? $value).wrappedValue = clamp(parsed)
+        show(clamp(parsed))
     }
 }
 

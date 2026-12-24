@@ -18,13 +18,46 @@ final class Store: ObservableObject {
     @Published var selection: Set<UUID> = []
 
     // View state (not part of the document)
-    @Published var zoom: Double = 2.0
-    @Published var showGrid = false
-    @Published var gridSize: Double = 10
-    @Published var snapEnabled = true
+    @Published var zoom: Double = 2.0 { didSet { if !isFitting { fitsWindow = false } } }
     @Published var panelPreview = false      // show the quantised bitmap the panel would get
-    @Published var showBleedGuides = true
-    @Published var showRulers = true
+
+    // Remembered between launches
+    @Published var showGrid: Bool { didSet { defaults.set(showGrid, forKey: Keys.grid) } }
+    @Published var gridSize: Double { didSet { defaults.set(gridSize, forKey: Keys.gridSize) } }
+    @Published var snapEnabled: Bool { didSet { defaults.set(snapEnabled, forKey: Keys.snap) } }
+    @Published var showBleedGuides: Bool { didSet { defaults.set(showBleedGuides, forKey: Keys.bezel) } }
+    @Published var showRulers: Bool { didSet { defaults.set(showRulers, forKey: Keys.rulers) } }
+
+    private let defaults: UserDefaults
+    private enum Keys {
+        static let grid = "editor.grid", gridSize = "editor.gridSize", snap = "editor.snap"
+        static let bezel = "editor.bezelMargin", rulers = "editor.rulers"
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        showGrid = defaults.object(forKey: Keys.grid) as? Bool ?? false
+        gridSize = min(max(defaults.object(forKey: Keys.gridSize) as? Double ?? 10, 2), 50)
+        snapEnabled = defaults.object(forKey: Keys.snap) as? Bool ?? true
+        showBleedGuides = defaults.object(forKey: Keys.bezel) as? Bool ?? true
+        showRulers = defaults.object(forKey: Keys.rulers) as? Bool ?? true
+    }
+
+    // MARK: - Zoom to fit
+
+    /// While true the poster keeps filling the window as it resizes. Any other zoom ends it.
+    private(set) var fitsWindow = true
+    private var isFitting = false
+    /// The canvas area's size in points, reported by the scroll view.
+    var viewportSize = CGSize.zero
+
+    func zoomToFit() {
+        fitsWindow = true
+        guard let fit = CanvasZoom.fitting(canvas: doc.canvas.size, in: viewportSize), fit != zoom else { return }
+        isFitting = true
+        zoom = fit
+        isFitting = false
+    }
 
     @Published var fileURL: URL?
     @Published var isDirty = false
@@ -105,6 +138,15 @@ final class Store: ObservableObject {
     }
 
     func selectAll() { selection = Set(doc.elements.filter { !$0.locked && !$0.hidden }.map(\.id)) }
+
+    /// Edit the elements a control was showing, whatever is selected by now. A field that
+    /// commits as it loses focus does so *after* the click that selected something else.
+    func edit(_ ids: Set<UUID>, _ token: String, _ transform: (inout Element) -> Void) {
+        let indices = doc.elements.indices.filter { ids.contains(doc.elements[$0].id) && !doc.elements[$0].locked }
+        guard !indices.isEmpty else { return }
+        beginCoalesced("\(token)|\(ids.hashValue)")
+        for i in indices { transform(&doc.elements[i]) }
+    }
 
     /// Mutate every selected element that isn't locked.
     func updateSelected(_ transform: (inout Element) -> Void) {
@@ -344,20 +386,28 @@ final class Store: ObservableObject {
 
     // MARK: - Document lifecycle
 
+    /// Changes whenever another document takes over, so a field still being edited can tell
+    /// its value belongs to the previous one.
+    private(set) var documentID = UUID()
+
     func newDocument(_ template: Template = .blank) {
         doc = template.build()
+        documentID = UUID()
         selection = []
         undoStack.removeAll(); redoStack.removeAll()
         fileURL = nil
         isDirty = false
+        zoomToFit()
     }
 
     func load(_ document: PicPakDocument, url: URL?) {
         doc = document
+        documentID = UUID()
         selection = []
         undoStack.removeAll(); redoStack.removeAll()
         fileURL = url
         isDirty = false
+        zoomToFit()
     }
 
     var windowTitle: String {

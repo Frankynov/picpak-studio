@@ -19,16 +19,26 @@ enum SymbolCatalog {
         guard let data = try? Data(contentsOf: url),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
               let dict = plist as? [String: Any],
-              let symbols = dict["symbols"] as? [String: String]
+              let symbols = dict["symbols"] as? [String: String],
+              let releases = dict["year_to_release"] as? [String: [String: String]]
         else { return fallback }
 
-        let names = symbols.keys.filter { name in
-            let parts = name.split(separator: ".").map(String.init)
-            if parts.contains(where: { localeSuffixes.contains($0) }) { return false }
-            return NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
-        }
-        return sortedByAppleOrder(names)
+        let years = Set(releases.filter { isReleased($0.value["macOS"]) }.keys)
+        let names = symbols.filter { name, year in
+            years.contains(year)
+                && !name.split(separator: ".").contains { localeSuffixes.contains(String($0)) }
+        }.keys
+        return names.isEmpty ? fallback : sortedByAppleOrder(names)
     }()
+
+    /// Whether this Mac runs `version` or later. The catalogue dates every symbol, so there is
+    /// no need to ask AppKit for each one: that froze the app for nearly two seconds.
+    private static func isReleased(_ version: String?) -> Bool {
+        guard let parts = version?.split(separator: ".").map({ Int($0) ?? 0 }), let major = parts.first else { return false }
+        return ProcessInfo.processInfo.isOperatingSystemAtLeast(
+            OperatingSystemVersion(majorVersion: major, minorVersion: parts.count > 1 ? parts[1] : 0,
+                                   patchVersion: parts.count > 2 ? parts[2] : 0))
+    }
 
     /// Apple ships the ordering its own SF Symbols app uses; alphabetical puts
     /// `0.circle` and friends first, which is a useless way to open a picker.

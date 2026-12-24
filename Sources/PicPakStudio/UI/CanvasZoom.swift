@@ -83,6 +83,15 @@ enum CanvasZoom {
         (position / magnification + origin) / zoom - margin
     }
 
+    /// The largest whole-percent zoom that shows the entire artboard and its margin, or nil
+    /// before the canvas area has a size.
+    static func fitting(canvas: CGSize, in visible: CGSize) -> Double? {
+        let whole = documentSize(canvas: canvas, zoom: 1)
+        guard visible.width > 0, visible.height > 0, whole.width > 0, whole.height > 0 else { return nil }
+        let fit = min(Double(visible.width / whole.width), Double(visible.height / whole.height))
+        return min(max((fit * 100).rounded(.down) / 100, range.lowerBound), range.upperBound)
+    }
+
     /// Keep ruler labels roughly 40 pt apart whatever the zoom.
     static func rulerStep(pointsPerPixel: Double) -> Double {
         for candidate in [5.0, 10, 25, 50, 100, 200] where candidate * pointsPerPixel >= 40 {
@@ -243,6 +252,7 @@ struct CanvasScrollView<Content: View>: NSViewRepresentable {
         private var pendingBake: Task<Void, Never>?
         private var settleTask: Task<Void, Never>?
         private var liveMagnifying = false
+        private var fitScheduled = false
         private var clip: CenteringClipView? { scroll?.contentView as? CenteringClipView }
 
         init(store: Store, viewport: CanvasViewport) {
@@ -269,6 +279,11 @@ struct CanvasScrollView<Content: View>: NSViewRepresentable {
             center.addObserver(self, selector: #selector(boundsChanged(_:)),
                                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
+            // The poster follows the window while it is fitted to it.
+            scroll.postsFrameChangedNotifications = true
+            center.addObserver(self, selector: #selector(viewportResized(_:)),
+                               name: NSView.frameDidChangeNotification, object: scroll)
+
             // Zoom from the toolbar or a canvas resize change the document's size. The
             // main queue keeps delivering during a live scroll, which a run-loop
             // scheduler would not.
@@ -280,6 +295,23 @@ struct CanvasScrollView<Content: View>: NSViewRepresentable {
             updateLimits()
             publishViewport()
             Task { @MainActor [weak self] in self?.centreDocument() }
+        }
+
+        @objc private func viewportResized(_ note: Notification) {
+            guard let scroll else { return }
+            store.viewportSize = scroll.bounds.size
+            scheduleFit()
+        }
+
+        /// Frame changes arrive in the middle of layout, where the store must not publish.
+        private func scheduleFit() {
+            guard store.fitsWindow, !fitScheduled else { return }
+            fitScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                fitScheduled = false
+                if store.fitsWindow { store.zoomToFit() }
+            }
         }
 
         func detach() {
@@ -297,6 +329,7 @@ struct CanvasScrollView<Content: View>: NSViewRepresentable {
             let canvas = store.doc.canvas.size
             guard zoom != renderedZoom || canvas != renderedCanvas else { return }
 
+            if canvas != renderedCanvas { scheduleFit() }
             pendingBake?.cancel(); pendingBake = nil
             settleTask?.cancel(); settleTask = nil
             if abs(scroll.magnification - 1) > 0.0005 { scroll.magnification = 1 }

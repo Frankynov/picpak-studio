@@ -20,6 +20,16 @@ func strayCount(_ image: CGImage) -> Int {
     return stray
 }
 
+/// Settings kept in memory, so the checks never touch anybody's preferences.
+final class ScratchDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+    override func set(_ value: Double, forKey key: String) { values[key] = value }
+}
+func scratchDefaults() -> UserDefaults { ScratchDefaults() }
+
 @MainActor
 func run() {
     var failures = 0
@@ -28,7 +38,9 @@ func run() {
         if !ok { failures += 1 }
     }
 
+    let catalogStart = Date()
     print("SF Symbols catalog: \(SymbolCatalog.all.count)")
+    let catalogMs = Date().timeIntervalSince(catalogStart) * 1000
     check("catalog non-trivial", SymbolCatalog.all.count > 3000)
     check("search finds leaf", SymbolCatalog.search("leaf").contains("leaf.fill"))
 
@@ -146,7 +158,7 @@ func run() {
     func names(_ store: Store) -> String { store.doc.elements.map(\.name).joined() }
 
     func layerStore() -> Store {
-        let s = Store()
+        let s = Store(defaults: scratchDefaults())
         s.doc.elements = ["A", "B", "C", "D"].map { name in
             var e = Element.make(.rect, at: CGRect(x: 0, y: 0, width: 10, height: 10))
             e.name = name
@@ -429,6 +441,105 @@ func run() {
     } else {
         check("svg loads", false)
     }
+
+    // --- 1.5: work that used to get lost ---
+
+    // Every property a file is meant to carry, set to something other than its default.
+    var everything = PicPakDocument()
+    for type in ElementType.allCases {
+        var e = Element.make(type, at: CGRect(x: 3, y: 4, width: 50, height: 60))
+        e.rotation = 12; e.name = "n"
+        switch type {
+        case .symbol: e.fontWeight = .regular; e.flipH = true; e.flipV = true; e.symbolName = "heart"
+        case .image: e.assetID = "a"; e.flipH = true; e.dither = .ordered; e.brightness = 0.2; e.contrast = 1.4
+        case .svg: e.assetID = "a"; e.flipV = true; e.tint = .red
+        case .text: e.fontWeight = .medium; e.tracking = 2; e.uppercase = true; e.strikethrough = true
+        case .barcode: e.barcodeKind = .qr; e.barcodeValue = "x"
+        case .star, .polygon: e.points = 9
+        case .arrow: e.arrowHead = 0.3; e.arrowThickness = 0.6
+        default: e.stroke = .black; e.strokeWidth = 2
+        }
+        everything.elements.append(e)
+    }
+    everything.assets["a"] = Asset(kind: .svg, filename: "t.svg", data: svg)
+    let reread = (try? everything.encoded()).flatMap { try? PicPakDocument.decode($0) }
+    for (before, after) in zip(everything.elements, reread?.elements ?? []) {
+        check("a customised \(before.type.rawValue) survives saving", before == after)
+    }
+    check("...and none went missing", reread?.elements.count == everything.elements.count)
+
+    // A field commits after the click that selected something else.
+    let blur = Store(defaults: scratchDefaults())
+    let edited = blur.add(Element.make(.rect, at: CGRect(x: 20, y: 0, width: 10, height: 10)))
+    let clicked = blur.add(Element.make(.rect, at: CGRect(x: 200, y: 0, width: 10, height: 10)))
+    blur.selection = [clicked]
+    blur.edit([edited], "x") { $0.x = 77 }
+    check("a late edit reaches the layer it was typed for", blur.doc[edited]?.x == 77 && blur.doc[clicked]?.x == 200)
+    blur.edit([clicked], "x") { $0.x = 5 }
+    blur.undo()
+    check("edits to two layers in quick succession undo separately",
+          blur.doc[edited]?.x == 77 && blur.doc[clicked]?.x == 200)
+    blur.newDocument(.blank)
+    blur.edit([edited], "x") { $0.x = 1 }
+    check("a late edit to a layer that is gone changes nothing", !blur.isDirty && !blur.canUndo)
+
+    // Dropping a project must ask before replacing unsaved work.
+    let dropped = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).picpak")
+    try? Template.notice.build().encoded().write(to: dropped)
+    defer { try? FileManager.default.removeItem(at: dropped) }
+    let target = Store(defaults: scratchDefaults())
+    target.addNew(.rect)
+    var asked = 0
+    FileActions.receiveDrop(dropped, into: target) { _ in asked += 1; return false }
+    check("a dropped project asks first, and Cancel keeps the work", asked == 1 && target.doc.elements.count == 1)
+
+    // Edit commands go to the text being edited, and to the layers otherwise.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 80), styleMask: [.titled], backing: .buffered, defer: true)
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+    text.string = "hello"
+    window.contentView?.addSubview(text)
+    var layersToo = false
+    window.makeFirstResponder(text)
+    text.setSelectedRange(NSRange(location: 0, length: 0))
+    EditCommands.perform(#selector(NSText.selectAll(_:)), in: window) { layersToo = true }
+    check("Select All while typing selects the text only", text.selectedRange().length == 5 && !layersToo)
+    window.makeFirstResponder(nil)
+    EditCommands.perform(#selector(NSText.selectAll(_:)), in: window) { layersToo = true }
+    check("...and the layers when nothing is being typed", layersToo)
+
+    // View settings outlive the launch.
+    let settings = scratchDefaults()
+    let first = Store(defaults: settings)
+    check("a first launch has the usual defaults",
+          !first.showGrid && first.gridSize == 10 && first.snapEnabled && first.showBleedGuides && first.showRulers)
+    first.showGrid = true; first.gridSize = 25; first.snapEnabled = false
+    first.showBleedGuides = false; first.showRulers = false
+    let second = Store(defaults: settings)
+    check("view settings are remembered",
+          second.showGrid && second.gridSize == 25 && !second.snapEnabled && !second.showBleedGuides && !second.showRulers)
+
+    // Zoom to fit.
+    let panel = CGSize(width: 400, height: 300)
+    var allFit = true
+    for visible in [CGSize(width: 700, height: 700), CGSize(width: 1300, height: 760), CGSize(width: 300, height: 900)] {
+        guard let zoom = CanvasZoom.fitting(canvas: panel, in: visible) else { allFit = false; continue }
+        let size = CanvasZoom.documentSize(canvas: panel, zoom: zoom)
+        let next = CanvasZoom.documentSize(canvas: panel, zoom: zoom + 0.011)
+        if size.width > visible.width || size.height > visible.height { allFit = false }
+        if next.width <= visible.width && next.height <= visible.height { allFit = false }
+    }
+    check("zoom to fit shows the whole poster, as large as it goes", allFit)
+    check("no fit before the window has a size", CanvasZoom.fitting(canvas: panel, in: .zero) == nil)
+    let fitted = Store(defaults: scratchDefaults())
+    fitted.viewportSize = CGSize(width: 880, height: 680); fitted.zoomToFit()
+    check("fitting keeps following the window", fitted.zoom == 2 && fitted.fitsWindow)
+    fitted.zoom = 3
+    check("...until another zoom is chosen", !fitted.fitsWindow)
+
+    // The catalogue is dated rather than probed; it must still match what AppKit can draw.
+    let sample = stride(from: 0, to: SymbolCatalog.all.count, by: 40).map { SymbolCatalog.all[$0] }
+    check("listed symbols can be drawn", sample.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+    check("the symbol list loads without a visible pause", catalogMs < 250, String(format: "%.0f ms", catalogMs))
 
     print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
     exit(failures == 0 ? 0 : 1)
