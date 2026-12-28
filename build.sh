@@ -105,7 +105,7 @@ fi
 
 # Developer ID + hardened runtime when the certificate is in the keychain (then notarize with
 # ../DeveloperID/notarize.sh); ad hoc otherwise.
-SIGN_ID=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ {print $2; exit}')
+SIGN_ID=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ && !found++ {print $2}')
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP"
 else
