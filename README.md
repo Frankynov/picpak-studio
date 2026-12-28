@@ -13,7 +13,7 @@ Grab `PicPak-Studio.zip` from the [latest release](../../releases/latest), unzip
 **PicPak Studio.app** to `/Applications`. It is a universal binary, so it runs natively on both
 Apple silicon and Intel Macs.
 
-The app is signed with a Developer ID and notarised by Apple, so it opens with a double-click. The first
+The app opens with a double-click. The first
 time, macOS asks you to confirm that it was downloaded from the Internet — click **Open**.
 
 ## Updates
